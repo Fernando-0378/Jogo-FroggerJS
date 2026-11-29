@@ -4,7 +4,13 @@ if (!canvas) {
     console.error("Erro: Elemento canvas com ID 'gameCanvas' não encontrado.");
 }
 const ctx = canvas.getContext('2d');
-const GRID_SIZE = 25; 
+const GRID_SIZE = 25;
+
+// Dimensões internas fixas para preservar a grade e os limites do jogo
+const GAME_WIDTH = canvas.width || 500;
+const GAME_HEIGHT = canvas.height || 500;
+canvas.width = GAME_WIDTH;
+canvas.height = GAME_HEIGHT;
 
 let frog;
 let cars = [];
@@ -12,18 +18,19 @@ let logs = [];
 let gameLoopId;
 let score = 0;
 let highestY = 0;
+let isGameOver = false;
 
 // Posição inicial do sapo
-const frogStartX = canvas.width / 2 - GRID_SIZE / 2;
-const frogStartY = canvas.height - GRID_SIZE * 2; 
+const frogStartX = GAME_WIDTH / 2 - GRID_SIZE / 2;
+const frogStartY = GAME_HEIGHT - GRID_SIZE * 2;
 
 // Posições da Zona de Destino Final
 const safeSpots = [
-    { x: GRID_SIZE * 0, y: 0, occupied: false }, 
-    { x: GRID_SIZE * 4, y: 0, occupied: false }, 
-    { x: GRID_SIZE * 8, y: 0, occupied: false }, 
-    { x: GRID_SIZE * 12, y: 0, occupied: false }, 
-    { x: GRID_SIZE * 16, y: 0, occupied: false }, 
+    { x: GRID_SIZE * 0, y: 0, occupied: false },
+    { x: GRID_SIZE * 4, y: 0, occupied: false },
+    { x: GRID_SIZE * 8, y: 0, occupied: false },
+    { x: GRID_SIZE * 12, y: 0, occupied: false },
+    { x: GRID_SIZE * 16, y: 0, occupied: false },
 ];
 
 // --- CONFIGURAÇÃO DE SPRITES (IMAGENS) E CARREGAMENTO ---
@@ -38,30 +45,61 @@ const assets = {
 
 let assetsLoaded = 0;
 const totalAssets = Object.keys(assets).length;
+let gameStarted = false;
+
+function startOnce() {
+    if (!gameStarted) {
+        gameStarted = true;
+        initGame();
+    }
+}
 
 function loadAssets() {
-    // Verifique se os caminhos estão corretos!
+    assetsLoaded = 0;
     assets.frog.src = 'imagens/sapo.png';
     assets.car_red.src = 'imagens/carro_vermelho.png';
-    assets.car_blue.src = 'imagens/carro_azul.png'; 
-    assets.car_yellow.src = 'imagens/carro_amarelo.png'; 
-    assets.car_purple.src = 'imagens/carro_roxo.png'; 
+    assets.car_blue.src = 'imagens/carro_azul.png';
+    assets.car_yellow.src = 'imagens/carro_amarelo.png';
+    assets.car_purple.src = 'imagens/carro_roxo.png';
     assets.log_brown.src = 'imagens/tronco.png';
 
     for (const key in assets) {
         assets[key].onload = () => {
             assetsLoaded++;
-            if (assetsLoaded === totalAssets) {
-                console.log("Todos os assets carregados. Iniciando jogo.");
-                initGame(); 
+            if (assetsLoaded >= totalAssets) {
+                startOnce();
             }
         };
         assets[key].onerror = () => {
             console.error(`Falha ao carregar imagem: ${assets[key].src}. Verifique o caminho e o nome do arquivo.`);
+            assetsLoaded++;
+            if (assetsLoaded >= totalAssets) {
+                startOnce();
+            }
         };
     }
+
+    // Garante que o jogo inicie mesmo se alguma imagem demorar no celular
+    setTimeout(startOnce, 1500);
 }
 
+// --- AJUSTE DE TELA CHEIA RESPONSIVA (SEM DISTORCER A GRADE) ---
+function resizeCanvasToFullScreen() {
+    const isMobile = window.innerWidth <= 768 || ('ontouchstart' in window && window.innerWidth < 1024);
+    const controlsHeight = isMobile ? 135 : 0;
+    const availableWidth = Math.max(200, window.innerWidth - 16);
+    const availableHeight = Math.max(200, window.innerHeight - controlsHeight - 16);
+
+    const scale = Math.min(availableWidth / GAME_WIDTH, availableHeight / GAME_HEIGHT);
+
+    canvas.style.width = `${Math.floor(GAME_WIDTH * scale)}px`;
+    canvas.style.height = `${Math.floor(GAME_HEIGHT * scale)}px`;
+    canvas.style.display = 'block';
+    canvas.style.margin = '0 auto';
+}
+
+window.addEventListener('resize', resizeCanvasToFullScreen);
+window.addEventListener('orientationchange', () => setTimeout(resizeCanvasToFullScreen, 150));
 
 // --- CLASSES USANDO DRAWIMAGE ---
 
@@ -76,10 +114,9 @@ class Frog {
     }
 
     draw() {
-        if (assets.frog.complete) {
+        if (assets.frog.complete && assets.frog.naturalWidth > 0) {
             this.ctx.drawImage(assets.frog, this.x, this.y, this.size, this.size);
         } else {
-            // Desenha um quadrado de backup se a imagem falhar
             this.ctx.fillStyle = 'lime';
             this.ctx.fillRect(this.x, this.y, this.size, this.size);
         }
@@ -87,7 +124,6 @@ class Frog {
 
     move(direction, step) {
         if (!this.isAlive) return;
-        // Lógica de movimento...
         switch (direction) {
             case 'up': this.y -= step; break;
             case 'down': this.y += step; break;
@@ -95,7 +131,9 @@ class Frog {
             case 'right': this.x += step; break;
         }
         if (this.x < 0) this.x = 0;
-        if (this.x > this.ctx.canvas.width - this.size) this.x = this.ctx.canvas.width - this.size;
+        if (this.x > GAME_WIDTH - this.size) this.x = GAME_WIDTH - this.size;
+        if (this.y > GAME_HEIGHT - this.size) this.y = GAME_HEIGHT - this.size;
+        if (this.y < 0) this.y = 0;
     }
 }
 
@@ -112,19 +150,17 @@ class Car {
 
     draw() {
         let imageToDraw;
-        // Mapeia a cor para a imagem
         switch (this.color) {
             case '#FF0000': imageToDraw = assets.car_red; break;
             case '#0000FF': imageToDraw = assets.car_blue; break;
             case '#FFFF00': imageToDraw = assets.car_yellow; break;
             case '#800080': imageToDraw = assets.car_purple; break;
-            default: imageToDraw = null; 
+            default: imageToDraw = null;
         }
 
-        if (imageToDraw && imageToDraw.complete) {
+        if (imageToDraw && imageToDraw.complete && imageToDraw.naturalWidth > 0) {
             this.ctx.drawImage(imageToDraw, this.x, this.y, this.width, this.height);
         } else {
-            // Desenha um quadrado de backup se a imagem falhar
             this.ctx.fillStyle = this.color;
             this.ctx.fillRect(this.x, this.y, this.width, this.height);
         }
@@ -132,10 +168,10 @@ class Car {
 
     update() {
         this.x += this.speed;
-        if (this.speed > 0 && this.x > this.ctx.canvas.width) {
-            this.x = -this.width; 
+        if (this.speed > 0 && this.x > GAME_WIDTH) {
+            this.x = -this.width;
         } else if (this.speed < 0 && this.x < -this.width) {
-            this.x = this.ctx.canvas.width; 
+            this.x = GAME_WIDTH;
         }
     }
 }
@@ -152,10 +188,9 @@ class Log {
     }
 
     draw() {
-        if (assets.log_brown.complete) {
+        if (assets.log_brown.complete && assets.log_brown.naturalWidth > 0) {
             this.ctx.drawImage(assets.log_brown, this.x, this.y, this.width, this.height);
         } else {
-            // Desenha um quadrado de backup se a imagem falhar
             this.ctx.fillStyle = this.color;
             this.ctx.fillRect(this.x, this.y, this.width, this.height);
         }
@@ -163,32 +198,33 @@ class Log {
 
     update() {
         this.x += this.speed;
-        if (this.speed > 0 && this.x > this.ctx.canvas.width) {
+        if (this.speed > 0 && this.x > GAME_WIDTH) {
             this.x = -this.width;
         } else if (this.speed < 0 && this.x < -this.width) {
-            this.x = this.ctx.canvas.width;
+            this.x = GAME_WIDTH;
         }
     }
 }
 
-// --- LÓGICA E CENÁRIO (Permanece igual) ---
+// --- LÓGICA E CENÁRIO ---
 
 const roadLanes = [
-    { y: canvas.height - GRID_SIZE * 3, speed: 2.5, color: '#FF0000' }, 
-    { y: canvas.height - GRID_SIZE * 4, speed: -1.5, color: '#0000FF' }, 
-    { y: canvas.height - GRID_SIZE * 5, speed: 3.0, color: '#FFFF00' }, 
-    { y: canvas.height - GRID_SIZE * 6, speed: -2.0, color: '#800080' }, 
+    { y: GAME_HEIGHT - GRID_SIZE * 3, speed: 2.5, color: '#FF0000' },
+    { y: GAME_HEIGHT - GRID_SIZE * 4, speed: -1.5, color: '#0000FF' },
+    { y: GAME_HEIGHT - GRID_SIZE * 5, speed: 3.0, color: '#FFFF00' },
+    { y: GAME_HEIGHT - GRID_SIZE * 6, speed: -2.0, color: '#800080' },
 ];
 
 const riverLanes = [
-    { y: GRID_SIZE * 2, speed: 1.0, color: '#A0522D', logWidth: GRID_SIZE * 3 }, 
-    { y: GRID_SIZE * 3, speed: -1.5, color: '#B8860B', logWidth: GRID_SIZE * 2 }, 
+    { y: GRID_SIZE * 2, speed: 1.0, color: '#A0522D', logWidth: GRID_SIZE * 3 },
+    { y: GRID_SIZE * 3, speed: -1.5, color: '#B8860B', logWidth: GRID_SIZE * 2 },
     { y: GRID_SIZE * 4, speed: 2.0, color: '#A0522D', logWidth: GRID_SIZE * 4 },
     { y: GRID_SIZE * 5, speed: -1.0, color: '#B8860B', logWidth: GRID_SIZE * 3 },
     { y: GRID_SIZE * 6, speed: 1.5, color: '#A0522D', logWidth: GRID_SIZE * 2 },
 ];
 
 function initGame() {
+    isGameOver = false;
     frog = new Frog(frogStartX, frogStartY, GRID_SIZE, ctx);
     cars = [];
     logs = [];
@@ -198,18 +234,20 @@ function initGame() {
     roadLanes.forEach(lane => {
         for (let i = 0; i < 3; i++) {
             const carWidth = GRID_SIZE * 2;
-            const startX = i * (canvas.width / 3) + Math.random() * GRID_SIZE; 
+            const startX = i * (GAME_WIDTH / 3) + Math.random() * GRID_SIZE;
             cars.push(new Car(startX, lane.y, carWidth, GRID_SIZE, lane.speed, lane.color, ctx));
         }
     });
 
     riverLanes.forEach(lane => {
-        for (let i = 0; i < 3; i++) { 
-            const startX = i * (canvas.width / 3) + Math.random() * GRID_SIZE;
+        for (let i = 0; i < 3; i++) {
+            const startX = i * (GAME_WIDTH / 3) + Math.random() * GRID_SIZE;
             logs.push(new Log(startX, lane.y, lane.logWidth, GRID_SIZE, lane.speed, lane.color, ctx));
         }
     });
-    
+
+    resizeCanvasToFullScreen();
+
     if (gameLoopId) {
         clearInterval(gameLoopId);
     }
@@ -227,7 +265,7 @@ function checkCollision(rect1, rect2) {
 
 function checkWaterCollision() {
     const inRiverArea = frog.y >= GRID_SIZE * 2 && frog.y < GRID_SIZE * 7;
-    
+
     if (inRiverArea) {
         let onPlatform = false;
         let platformSpeed = 0;
@@ -241,8 +279,8 @@ function checkWaterCollision() {
 
         if (onPlatform) {
             frog.x += platformSpeed;
-            if (frog.x < 0 - frog.size || frog.x > canvas.width) {
-                handleCollision(); 
+            if (frog.x < 0 - frog.size || frog.x > GAME_WIDTH) {
+                handleCollision();
             }
         } else {
             handleCollision();
@@ -255,7 +293,7 @@ function handleGoal() {
         score += 10;
         highestY = frog.y;
     }
-    
+
     if (frog.y < GRID_SIZE * 2) {
         let reachedGoal = false;
 
@@ -264,19 +302,19 @@ function handleGoal() {
                 if (!spot.occupied) {
                     spot.occupied = true;
                     reachedGoal = true;
-                    score += 50; 
+                    score += 50;
 
                     frog.x = spot.x;
-                    frog.y = spot.y; 
+                    frog.y = spot.y;
 
                     setTimeout(() => {
                         frog.x = frogStartX;
                         frog.y = frogStartY;
                         highestY = frogStartY;
-                    }, 100); 
+                    }, 100);
                 } else {
                     handleCollision();
-                    reachedGoal = true; 
+                    reachedGoal = true;
                 }
             }
         });
@@ -284,7 +322,7 @@ function handleGoal() {
         if (!reachedGoal) {
             handleCollision();
         }
-        
+
         if (safeSpots.every(spot => spot.occupied)) {
             score += 1000;
             alert(`Fase Completa! Pontuação Total: ${score}`);
@@ -294,44 +332,49 @@ function handleGoal() {
     }
 }
 
+function drawGameOverScreen() {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.9)';
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    ctx.fillStyle = 'red';
+    ctx.font = '30px Arial';
+    ctx.fillText('GAME OVER', GAME_WIDTH / 2 - 100, GAME_HEIGHT / 2);
+    ctx.fillStyle = 'white';
+    ctx.font = '20px Arial';
+    ctx.fillText(`PONTUAÇÃO FINAL: ${score}`, GAME_WIDTH / 2 - 120, GAME_HEIGHT / 2 + 40);
+    ctx.fillText('Pressione R ou Toque p/ Reiniciar', GAME_WIDTH / 2 - 150, GAME_HEIGHT / 2 + 70);
+}
+
 function handleCollision() {
     frog.lives--;
 
     frog.x = frogStartX;
     frog.y = frogStartY;
-    highestY = frogStartY; 
+    highestY = frogStartY;
 
     if (frog.lives <= 0) {
         clearInterval(gameLoopId);
         frog.isAlive = false;
-
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.9)';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = 'red';
-        ctx.font = '30px Arial';
-        ctx.fillText('GAME OVER', canvas.width / 2 - 100, canvas.height / 2);
-        ctx.fillStyle = 'white';
-        ctx.font = '20px Arial';
-        ctx.fillText(`PONTUAÇÃO FINAL: ${score}`, canvas.width / 2 - 120, canvas.height / 2 + 40);
-        ctx.fillText('Pressione R para Reiniciar', canvas.width / 2 - 125, canvas.height / 2 + 70);
+        isGameOver = true;
+        drawGameOverScreen();
     }
 }
 
 function handleRestartGame() {
     score = 0;
-    safeSpots.forEach(spot => spot.occupied = false); 
+    isGameOver = false;
+    safeSpots.forEach(spot => spot.occupied = false);
     if (gameLoopId) {
         clearInterval(gameLoopId);
     }
-    loadAssets(); // Recarrega os assets
+    initGame();
 }
 
 function drawRoadLines() {
     ctx.fillStyle = 'white';
     for (const lane of roadLanes) {
-        for (let x = 0; x < canvas.width; x += 30) {
-            ctx.fillRect(x, lane.y, 15, 2); 
-            ctx.fillRect(x, lane.y + GRID_SIZE - 2, 15, 2); 
+        for (let x = 0; x < GAME_WIDTH; x += 30) {
+            ctx.fillRect(x, lane.y, 15, 2);
+            ctx.fillRect(x, lane.y + GRID_SIZE - 2, 15, 2);
         }
     }
 }
@@ -339,28 +382,25 @@ function drawRoadLines() {
 // --- LOOP PRINCIPAL DO JOGO ---
 
 function gameLoop() {
-    // 1. Desenhar Seções (Fundo)
     ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
-    ctx.fillStyle = '#105010'; // Grama (Topo, Meio e Base)
-    ctx.fillRect(0, 0, canvas.width, GRID_SIZE * 2);
-    ctx.fillRect(0, GRID_SIZE * 7, canvas.width, GRID_SIZE);
-    ctx.fillRect(0, canvas.height - GRID_SIZE * 2, canvas.width, GRID_SIZE * 2);
+    ctx.fillStyle = '#105010';
+    ctx.fillRect(0, 0, GAME_WIDTH, GRID_SIZE * 2);
+    ctx.fillRect(0, GRID_SIZE * 7, GAME_WIDTH, GRID_SIZE);
+    ctx.fillRect(0, GAME_HEIGHT - GRID_SIZE * 2, GAME_WIDTH, GRID_SIZE * 2);
 
+    ctx.fillStyle = '#003366';
+    ctx.fillRect(0, GRID_SIZE * 2, GAME_WIDTH, GRID_SIZE * 5);
 
-    ctx.fillStyle = '#003366'; // Água (Rio)
-    ctx.fillRect(0, GRID_SIZE * 2, canvas.width, GRID_SIZE * 5); 
-
-    ctx.fillStyle = '#555'; // Estrada
+    ctx.fillStyle = '#555';
     roadLanes.forEach(lane => {
-        ctx.fillRect(0, lane.y, canvas.width, GRID_SIZE);
+        ctx.fillRect(0, lane.y, GAME_WIDTH, GRID_SIZE);
     });
-    
-    drawRoadLines(); 
-    
-    // Desenhar os "Buracos" (Destino Final)
-    ctx.fillStyle = '#000'; 
+
+    drawRoadLines();
+
+    ctx.fillStyle = '#000';
     safeSpots.forEach(spot => {
         ctx.fillRect(spot.x, spot.y, GRID_SIZE, GRID_SIZE);
         if (spot.occupied) {
@@ -368,69 +408,109 @@ function gameLoop() {
             tempFrog.draw();
         }
     });
-    
-    // 2. Atualizar e Desenhar Carros
+
     cars.forEach(car => {
         car.update();
-        car.draw(); 
+        car.draw();
         if (checkCollision(frog, car)) {
             handleCollision();
         }
     });
 
-    // 3. Atualizar e Desenhar Troncos
     logs.forEach(log => {
         log.update();
-        log.draw(); 
+        log.draw();
     });
-    
-    // 4. Checar Colisão na Água
+
     checkWaterCollision();
-
-    // 5. Checar se alcançou o Destino
     handleGoal();
-
-    // 6. Desenhar Sapo
     frog.draw();
 
-    // 7. Desenhar Informações do Jogo
     ctx.fillStyle = 'white';
     ctx.font = '20px Arial';
-    ctx.fillText(`PONTOS: ${score}`, 10, 20); 
-    ctx.fillText(`VIDAS: ${frog.lives}`, canvas.width - 100, 20);
+    ctx.fillText(`PONTOS: ${score}`, 10, 20);
+    ctx.fillText(`VIDAS: ${frog.lives}`, GAME_WIDTH - 100, 20);
 }
 
-// --- CONTROLE DE INPUT ---
+// --- CONTROLE DE INPUT (TECLADO, DESLIZE E BOTÕES NA TELA) ---
+
+function triggerDirection(direction) {
+    if (isGameOver) {
+        handleRestartGame();
+        return;
+    }
+    if (!frog || !frog.isAlive) return;
+    frog.move(direction, GRID_SIZE);
+}
 
 document.addEventListener('keydown', (event) => {
-    if (event.code === 'KeyR' || event.key === 'r') {
-        event.preventDefault(); 
-        handleRestartGame(); 
-        return; 
+    if (event.code === 'KeyR' || event.key === 'r' || event.key === 'R') {
+        event.preventDefault();
+        handleRestartGame();
+        return;
     }
-    
-    if (!frog || !frog.isAlive) return;
 
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
-        event.preventDefault(); 
-        
-        switch (event.key) {
-            case 'ArrowUp':
-                frog.move('up', GRID_SIZE);
-                break;
-            case 'ArrowDown':
-                frog.move('down', GRID_SIZE);
-                break;
-            case 'ArrowLeft':
-                frog.move('left', GRID_SIZE);
-                break;
-            case 'ArrowRight':
-                frog.move('right', GRID_SIZE);
-                break;
-        }
+        event.preventDefault();
+        if (event.key === 'ArrowUp') triggerDirection('up');
+        if (event.key === 'ArrowDown') triggerDirection('down');
+        if (event.key === 'ArrowLeft') triggerDirection('left');
+        if (event.key === 'ArrowRight') triggerDirection('right');
     }
 });
 
+let touchStartX = 0;
+let touchStartY = 0;
 
-// INICIA O CARREGAMENTO DOS ASSETS
+if (canvas) {
+    canvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 0) {
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+        }
+        if (isGameOver) {
+            e.preventDefault();
+            handleRestartGame();
+        }
+    }, { passive: false });
+
+    canvas.addEventListener('touchend', (e) => {
+        if (e.changedTouches.length === 0 || isGameOver) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        const minSwipe = 20;
+
+        if (Math.abs(dx) > Math.abs(dy)) {
+            if (Math.abs(dx) > minSwipe) {
+                triggerDirection(dx > 0 ? 'right' : 'left');
+            }
+        } else {
+            if (Math.abs(dy) > minSwipe) {
+                triggerDirection(dy > 0 ? 'down' : 'up');
+            }
+        }
+    }, { passive: true });
+}
+
+function bindTouchButtons() {
+    const map = [
+        { id: 'btn-up', dir: 'up' },
+        { id: 'btn-down', dir: 'down' },
+        { id: 'btn-left', dir: 'left' },
+        { id: 'btn-right', dir: 'right' },
+    ];
+
+    map.forEach(({ id, dir }) => {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            triggerDirection(dir);
+        }, { passive: false });
+        btn.addEventListener('click', () => triggerDirection(dir));
+    });
+}
+
+bindTouchButtons();
+resizeCanvasToFullScreen();
 loadAssets();
